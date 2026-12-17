@@ -20,7 +20,8 @@ from esphome.const import (
     ENTITY_CATEGORY_CONFIG,
     ENTITY_CATEGORY_DIAGNOSTIC,
 )
-from esphome.core import ID
+from esphome.core import CORE, ID
+from esphome.cpp_generator import MockObjClass
 
 intercom_ns = cg.esphome_ns.namespace("intercom")
 IntercomReceiver = intercom_ns.class_("IntercomReceiver", cg.Component)
@@ -34,6 +35,25 @@ HangupButton = intercom_ns.class_("HangupButton", button.Button)
 # 3-way mode select options (index 0/1/2) shared by both features.
 MODE_OPTIONS = ["Off", "On", "Schedule"]
 MODE_YAML = {"off": 0, "on": 1, "schedule": 2}
+
+
+def _fill_ids(conf, prefix):
+    """Give every auto-generated ID in an entity config a concrete name.
+
+    The entities are built in code, so they never go through ESPHome's config-wide ID pass that
+    normally fills in the generated IDs (``mqtt_id``, ``web_server_id``, ...). An unfilled ID has
+    ``id=None``; with ``mqtt:`` configured that crashes codegen ("Component ID  was not declared
+    to inherit from Component"). ``prefix`` is the entity's own ID, which keeps names unique.
+    """
+    for key, value in list(conf.items()):
+        if isinstance(value, ID) and value.id is None:
+            value = ID(f"{prefix}_{key}", is_declaration=value.is_declaration, type=value.type)
+            conf[key] = value
+            # The config-wide pass also records Component IDs; register_component() requires it.
+            if value.is_declaration and isinstance(value.type, MockObjClass) \
+                    and value.type.inherits_from(cg.Component):
+                CORE.component_ids.add(value.id)
+    return conf
 
 
 class IntercomConfig:
@@ -159,7 +179,7 @@ class IntercomCodegen:
             kwargs["icon"] = icon
         bid = ID(f"{self.base}_{suffix}", is_declaration=True, type=binary_sensor.BinarySensor)
         conf = binary_sensor.binary_sensor_schema(**kwargs)({CONF_ID: bid, CONF_NAME: name})
-        return await binary_sensor.new_binary_sensor(conf)
+        return await binary_sensor.new_binary_sensor(_fill_ids(conf, bid.id))
 
     async def _make_number(self, suffix, name, default_val, lo, hi, icon=None):
         kwargs = {"entity_category": ENTITY_CATEGORY_CONFIG}
@@ -167,7 +187,7 @@ class IntercomCodegen:
             kwargs["icon"] = icon
         nid = ID(f"{self.base}_{suffix}", is_declaration=True, type=IntercomNumber)
         conf = number.number_schema(IntercomNumber, **kwargs)({CONF_ID: nid, CONF_NAME: name})
-        n = await number.new_number(conf, min_value=lo, max_value=hi, step=1)
+        n = await number.new_number(_fill_ids(conf, nid.id), min_value=lo, max_value=hi, step=1)
         cg.add(n.set_default_value(default_val))
         return n
 
@@ -176,7 +196,7 @@ class IntercomCodegen:
         conf = switch_.switch_schema(
             IntercomSwitch, default_restore_mode="DISABLED", entity_category=ENTITY_CATEGORY_CONFIG
         )({CONF_ID: sid, CONF_NAME: name})
-        s = await switch_.new_switch(conf)
+        s = await switch_.new_switch(_fill_ids(conf, sid.id))
         cg.add(s.set_default_value(default_on))
         return s
 
@@ -185,7 +205,7 @@ class IntercomCodegen:
         conf = select_.select_schema(IntercomSelect, entity_category=ENTITY_CATEGORY_CONFIG)(
             {CONF_ID: sid, CONF_NAME: name}
         )
-        sel = await select_.new_select(conf, options=MODE_OPTIONS)
+        sel = await select_.new_select(_fill_ids(conf, sid.id), options=MODE_OPTIONS)
         cg.add(sel.set_default_index(default_index))
         return sel
 
@@ -195,7 +215,7 @@ class IntercomCodegen:
             kwargs["icon"] = icon
         tid = ID(f"{self.base}_{suffix}", is_declaration=True, type=text_sensor.TextSensor)
         conf = text_sensor.text_sensor_schema(**kwargs)({CONF_ID: tid, CONF_NAME: name})
-        return await text_sensor.new_text_sensor(conf)
+        return await text_sensor.new_text_sensor(_fill_ids(conf, tid.id))
 
     # -- build steps --
     async def _apply_pins_and_options(self):
@@ -227,21 +247,21 @@ class IntercomCodegen:
 
         dec_id = ID(f"{self.base}_decoder", is_declaration=True, type=sensor.Sensor)
         dec_conf = sensor.sensor_schema(accuracy_decimals=0, icon="mdi:counter", entity_category=ENTITY_CATEGORY_DIAGNOSTIC)({CONF_ID: dec_id, CONF_NAME: "Decoder"})
-        cg.add(var.set_decoder_sensor(await sensor.new_sensor(dec_conf)))
+        cg.add(var.set_decoder_sensor(await sensor.new_sensor(_fill_ids(dec_conf, dec_id.id))))
 
         btn_id = ID(f"{self.base}_open_door", is_declaration=True, type=OpenDoorButton)
         btn_conf = button.button_schema(OpenDoorButton, icon="mdi:door")({CONF_ID: btn_id, CONF_NAME: "Open door"})
-        btn = await button.new_button(btn_conf)
+        btn = await button.new_button(_fill_ids(btn_conf, btn_id.id))
         cg.add(btn.set_parent(var))
 
         pickup_id = ID(f"{self.base}_pickup", is_declaration=True, type=PickupButton)
         pickup_conf = button.button_schema(PickupButton, icon="mdi:phone-in-talk")({CONF_ID: pickup_id, CONF_NAME: "Pickup"})
-        pickup_btn = await button.new_button(pickup_conf)
+        pickup_btn = await button.new_button(_fill_ids(pickup_conf, pickup_id.id))
         cg.add(pickup_btn.set_parent(var))
 
         hangup_id = ID(f"{self.base}_hangup", is_declaration=True, type=HangupButton)
         hangup_conf = button.button_schema(HangupButton, icon="mdi:phone-hangup")({CONF_ID: hangup_id, CONF_NAME: "Hang up"})
-        hangup_btn = await button.new_button(hangup_conf)
+        hangup_btn = await button.new_button(_fill_ids(hangup_conf, hangup_id.id))
         cg.add(hangup_btn.set_parent(var))
 
     async def _create_auto_open_entities(self):
